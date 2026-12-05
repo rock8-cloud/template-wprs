@@ -6,6 +6,33 @@ set -eu
 
 CONFIG_PATH="${WPRS_CONFIG:-/tmp/wprs.toml}"
 
+# WPRS checks the Postgres TLS certificate against public CAs, and the managed
+# database uses its own. stunnel speaks TLS to the database, WPRS talks to it on localhost.
+case "$DATABASE_URL" in
+  *sslmode=require*)
+    db_rest="${DATABASE_URL##*@}"
+    db_hostport="${db_rest%%/*}"
+    db_host="${db_hostport%:*}"
+    db_port="${db_hostport##*:}"
+    [ "$db_port" = "$db_hostport" ] && db_port=5432
+    cat > /tmp/stunnel.conf <<EOF
+foreground = yes
+pid =
+syslog = no
+debug = err
+
+[postgres]
+client = yes
+protocol = pgsql
+accept = 127.0.0.1:15432
+connect = ${db_host}:${db_port}
+verifyChain = no
+EOF
+    stunnel /tmp/stunnel.conf &
+    DATABASE_URL="$(printf '%s' "${DATABASE_URL%"$db_rest"}127.0.0.1:15432/${db_rest#*/}" | sed 's/sslmode=require/sslmode=disable/')"
+    ;;
+esac
+
 toml_escape() {
   printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
