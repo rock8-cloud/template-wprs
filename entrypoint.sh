@@ -6,6 +6,15 @@ set -eu
 
 CONFIG_PATH="${WPRS_CONFIG:-/tmp/wprs.toml}"
 
+# The managed database keeps extension views in "public", and the WPRS installer
+# only runs on a schema without tables, so WPRS gets a schema of its own.
+attempt=0
+until psql "$DATABASE_URL" -qAtc 'CREATE SCHEMA IF NOT EXISTS wprs' >/dev/null; do
+  attempt=$((attempt + 1))
+  [ "$attempt" -ge 30 ] && { echo "rock8: could not reach the database" >&2; exit 1; }
+  sleep 2
+done
+
 # WPRS checks the Postgres TLS certificate against public CAs, and the managed
 # database uses its own. stunnel speaks TLS to the database, WPRS talks to it on localhost.
 case "$DATABASE_URL" in
@@ -32,6 +41,8 @@ EOF
     DATABASE_URL="$(printf '%s' "${DATABASE_URL%"$db_rest"}127.0.0.1:15432/${db_rest#*/}" | sed 's/sslmode=require/sslmode=disable/')"
     ;;
 esac
+case "$DATABASE_URL" in *\?*) sep='&' ;; *) sep='?' ;; esac
+DATABASE_URL="${DATABASE_URL}${sep}options=-c%20search_path%3Dwprs"
 
 toml_escape() {
   printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
